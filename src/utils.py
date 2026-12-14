@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+import zipfile
 from pathlib import Path
 from typing import Any, Protocol
+from xml.etree import ElementTree
 
 from pypdf import PdfReader
 
@@ -38,6 +40,34 @@ def load_pdf_file(text_path: str) -> str:
     """Renvoie le texte de toutes les pages d'un PDF."""
     reader = PdfReader(text_path)
     return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+# Espace de noms des balises Word dans un fichier .docx (ex. <w:p> = paragraphe, <w:t> = texte)
+WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def load_docx_file(docx_path: str) -> str:
+    """Renvoie le texte d'un fichier Word (.docx), un paragraphe par ligne.
+
+    Un .docx est une archive zip ; le texte est dans word/document.xml. Les paragraphes
+    sont lus dans l'ordre du document, y compris ceux des tableaux. Les lignes vides sont
+    retirées. Les images ne sont pas lues (une question en image est donc perdue).
+    """
+    with zipfile.ZipFile(docx_path) as archive:
+        xml_content = archive.read("word/document.xml")
+    root = ElementTree.fromstring(xml_content)
+
+    lines = []
+    for paragraph in root.iter(WORD_NS + "p"):
+        # Un paragraphe est découpé en plusieurs morceaux de texte (<w:t>) : on les recolle
+        text = ""
+        for piece in paragraph.iter(WORD_NS + "t"):
+            if piece.text is not None:
+                text += piece.text
+        text = text.strip()
+        if text != "":
+            lines.append(text)
+    return "\n".join(lines)
 
 
 def load_toml_file(toml_path: str) -> dict[str, Any]:
