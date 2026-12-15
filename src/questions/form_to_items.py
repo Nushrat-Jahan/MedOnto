@@ -4,9 +4,14 @@ Les questions des formulaires (ex. les auto-questionnaires PROMESS) ne sont pas 
 à la main : le script lit et nettoie le texte du formulaire, puis Qwen repère les questions
 et les écrit au format items.json, que l'extraction des questionnaires sait déjà lire.
 
-Le items.json de Kardiatou n'est jamais modifié : les fichiers produits ont un autre nom.
+Le items.json de Kardiatou n'est jamais modifié : les fichiers produits ont un autre nom,
+et la commande refuse d'écraser un fichier qui existe déjà.
+
+Lancement, depuis la racine du projet, avec Ollama ouvert :
+    python -m src.questions.form_to_items "data/questionnaire/PHQ-9_English.pdf" "data/questionnaire/phq9_auto.json"
 """
 
+import argparse
 import json
 import re
 import unicodedata
@@ -14,7 +19,7 @@ from pathlib import Path
 
 import ollama
 
-from src.utils import load_txt_file
+from src.utils import load_docx_file, load_pdf_file, load_txt_file, write_json_file
 
 MIN_REPEATS = 3  # une ligne présente au moins 3 fois est un en-tête ou un choix de réponse répété
 
@@ -141,3 +146,71 @@ def set_item_ids(blocks: dict) -> dict:
             item["item_id"] = prefix + str(position)
             position += 1
     return blocks
+
+
+def run_form_to_items(form_path: str | Path, output_path: str | Path) -> Path:
+    """D'un formulaire (Word ou PDF) à un fichier de questions au format items.json.
+
+    Étapes : lecture du texte, nettoyage (clean_form_text), repérage des questions par Qwen
+    (text_to_items), item_id construits par le script (set_item_ids), écriture du fichier.
+
+    Paramètres :
+        form_path : le formulaire, ex. "data/questionnaire/PHQ-9_English.pdf".
+        output_path : le fichier à écrire, ex. "data/questionnaire/phq9_auto.json".
+
+    Renvoie :
+        le chemin du fichier écrit (c'est l'entrée de extraction_questions.py).
+
+    Lève :
+        FileNotFoundError : si le formulaire n'existe pas.
+        FileExistsError : si le fichier de sortie existe déjà (aucun fichier n'est jamais écrasé).
+        ValueError : si le format du formulaire n'est pas lu, ou si Qwen ne renvoie pas un JSON valide.
+    """
+    form_path = Path(form_path)
+    output_path = Path(output_path)
+    if not form_path.is_file():
+        raise FileNotFoundError(f"Fichier introuvable : {form_path}")
+    # Vérifié avant d'appeler Qwen : on ne fait pas travailler Qwen pour rien
+    if output_path.exists():
+        raise FileExistsError(f"Le fichier '{output_path}' existe déjà : choisis un autre nom")
+
+    extension = form_path.suffix.lower()
+    if extension == ".docx":
+        text = load_docx_file(str(form_path))
+    elif extension == ".pdf":
+        text = load_pdf_file(str(form_path))
+    else:
+        raise ValueError(f"Format non lu : '{extension}' (formats lus : .docx, .pdf)")
+
+    text = clean_form_text(text)
+    print(f"-> {len(text)} caractères de texte nettoyé dans '{form_path}'")
+
+    print("-> Qwen : repérage des questions...")
+    blocks = text_to_items(text)
+    if blocks is None:
+        raise ValueError("La réponse de Qwen n'est pas un JSON valide")
+    set_item_ids(blocks)
+
+    for block_name in blocks:
+        print(f"   {block_name} : {len(blocks[block_name]['items'])} questions")
+
+    write_json_file(str(output_path), blocks)
+    print(f"-> Fichier de questions écrit : '{output_path}'")
+    return output_path
+
+
+def main() -> None:
+    """Commande : lit le formulaire et le fichier de sortie dans le terminal, puis lance run_form_to_items."""
+    parser = argparse.ArgumentParser(description="Formulaire (Word ou PDF) -> fichier de questions au format items.json")
+    parser.add_argument("form", help="formulaire à lire (.docx ou .pdf)")
+    parser.add_argument("output", help="fichier JSON à écrire (il ne doit pas déjà exister)")
+    args = parser.parse_args()
+
+    try:
+        run_form_to_items(args.form, args.output)
+    except (FileNotFoundError, FileExistsError, ValueError) as error:
+        raise SystemExit(str(error))
+
+
+if __name__ == "__main__":
+    main()
