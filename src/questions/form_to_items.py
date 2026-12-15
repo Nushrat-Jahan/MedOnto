@@ -7,9 +7,25 @@ et les écrit au format items.json, que l'extraction des questionnaires sait dé
 Le items.json de Kardiatou n'est jamais modifié : les fichiers produits ont un autre nom.
 """
 
+import json
 import re
+from pathlib import Path
+
+import ollama
+
+from src.utils import load_txt_file
 
 MIN_REPEATS = 3  # une ligne présente au moins 3 fois est un en-tête ou un choix de réponse répété
+
+MODEL = "qwen2.5:7b"  # le même modèle que les autres parties
+OPTIONS = {
+    "temperature": 0,     # sortie stable et reproductible
+    "num_ctx": 8192,      # place pour le prompt (avec son exemple) et le texte du formulaire
+    "num_predict": 2048,  # un questionnaire entier en JSON peut être long
+}
+KEEP_ALIVE = "30m"  # Qwen reste chargé en mémoire 30 min entre deux appels
+
+PROMPT_FILE = Path("configs/systems_prompt/form_to_items_prompt.txt")  # prompt one-shot
 
 
 def clean_form_text(text: str) -> str:
@@ -51,3 +67,29 @@ def clean_form_text(text: str) -> str:
             already_kept.add(line)
         kept_lines.append(line)
     return "\n".join(kept_lines)
+
+
+def text_to_items(text: str) -> dict | None:
+    """Qwen lit le texte nettoyé d'un formulaire et renvoie ses questions au format items.json.
+
+    Le prompt est en one-shot : il donne à Qwen un exemple de formulaire (inventé) et le
+    items.json attendu pour cet exemple. Renvoie None si la réponse n'est pas un JSON valide.
+    """
+    system_prompt = load_txt_file(str(PROMPT_FILE))
+    response = ollama.chat(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": text},
+        ],
+        options=OPTIONS,
+        format="json",  # force une sortie JSON valide
+        keep_alive=KEEP_ALIVE,
+    )
+    try:
+        data = json.loads(response["message"]["content"])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data
