@@ -9,6 +9,7 @@ Le items.json de Kardiatou n'est jamais modifié : les fichiers produits ont un 
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import ollama
@@ -93,3 +94,50 @@ def text_to_items(text: str) -> dict | None:
     if not isinstance(data, dict):
         return None
     return data
+
+
+def make_prefix(block_name: str, used_prefixes: set[str]) -> str:
+    """Préfixe des item_id d'un bloc : les 3 premières lettres de son nom, en minuscules, sans accents.
+
+    Exemples : « PHQ-9 » donne « phq », « Epworth Sleepiness Scale » donne « epw ».
+    Si le nom est « Questionnaire - Section », le préfixe vient de la section
+    (« Alimentation - Préparation des repas » donne « pre »).
+    Si le préfixe est déjà pris par un bloc précédent du même fichier, on lui ajoute une lettre
+    (b, puis c…) : « phq » devient « phqb ». Les item_id restent ainsi uniques dans le fichier.
+    """
+    name = block_name.split(" - ")[-1]
+
+    # On ne garde que les lettres de a à z : « é » est séparé en « e » + accent, puis l'accent est retiré
+    letters = ""
+    for char in unicodedata.normalize("NFD", name.lower()):
+        if "a" <= char <= "z":
+            letters += char
+    prefix = letters[:3]
+    if prefix == "":
+        prefix = "q"  # nom sans aucune lettre
+
+    candidate = prefix
+    extra_letters = "bcdefghijklmnopqrstuvwxyz"
+    index = 0
+    while candidate in used_prefixes:
+        candidate = prefix + extra_letters[index]
+        index += 1
+    return candidate
+
+
+def set_item_ids(blocks: dict) -> dict:
+    """Réécrit l'item_id de chaque question : préfixe du bloc + position dans le bloc (phq1, phq2…).
+
+    Les item_id ne sont pas laissés à Qwen, qui ne les écrit pas toujours de la même façon
+    (ex. « q1 » au lieu de « phq1 ») : le script les construit lui-même.
+    """
+    used_prefixes = set()
+    for block_name in blocks:
+        prefix = make_prefix(block_name, used_prefixes)
+        used_prefixes.add(prefix)
+
+        position = 1
+        for item in blocks[block_name]["items"]:
+            item["item_id"] = prefix + str(position)
+            position += 1
+    return blocks
