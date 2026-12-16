@@ -22,6 +22,7 @@ import ollama
 from src.utils import load_docx_file, load_pdf_file, load_txt_file, write_json_file
 
 MIN_REPEATS = 3  # une ligne présente au moins 3 fois est un en-tête ou un choix de réponse répété
+MAX_PIECE_CHARS = 3000  # taille maximum d'un morceau de texte envoyé à Qwen (environ 1000 tokens)
 
 MODEL = "qwen2.5:7b"  # le même modèle que les autres parties
 OPTIONS = {
@@ -73,6 +74,30 @@ def clean_form_text(text: str) -> str:
             already_kept.add(line)
         kept_lines.append(line)
     return "\n".join(kept_lines)
+
+
+def split_text(text: str, max_chars: int = MAX_PIECE_CHARS) -> list[str]:
+    """Découpe le texte d'un formulaire en morceaux d'au plus max_chars caractères.
+
+    Un long formulaire n'est pas envoyé à Qwen en une fois : sa réponse serait trop longue,
+    et un petit modèle oublie des questions dans un long texte. Le découpage se fait entre
+    deux lignes : une ligne (donc une question) n'est jamais coupée en deux. Une ligne plus
+    longue que max_chars forme un morceau à elle seule.
+    """
+    pieces = []
+    current = ""
+    for line in text.splitlines():
+        # La ligne ne tient plus dans le morceau en cours : on le range et on en commence un autre
+        if current != "" and len(current) + 1 + len(line) > max_chars:
+            pieces.append(current)
+            current = ""
+        if current == "":
+            current = line
+        else:
+            current += "\n" + line
+    if current != "":
+        pieces.append(current)
+    return pieces
 
 
 def text_to_items(text: str) -> dict | None:
@@ -151,8 +176,9 @@ def set_item_ids(blocks: dict) -> dict:
 def run_form_to_items(form_path: str | Path, output_path: str | Path) -> Path:
     """D'un formulaire (Word ou PDF) à un fichier de questions au format items.json.
 
-    Étapes : lecture du texte, nettoyage (clean_form_text), repérage des questions par Qwen
-    (text_to_items), item_id construits par le script (set_item_ids), écriture du fichier.
+    Étapes : lecture du texte, nettoyage (clean_form_text), découpage en morceaux (split_text),
+    repérage des questions par Qwen dans chaque morceau (text_to_items), regroupement des
+    morceaux, item_id construits par le script (set_item_ids), écriture du fichier.
 
     Paramètres :
         form_path : le formulaire, ex. "data/questionnaire/PHQ-9_English.pdf".
@@ -164,7 +190,7 @@ def run_form_to_items(form_path: str | Path, output_path: str | Path) -> Path:
     Lève :
         FileNotFoundError : si le formulaire n'existe pas.
         FileExistsError : si le fichier de sortie existe déjà (aucun fichier n'est jamais écrasé).
-        ValueError : si le format du formulaire n'est pas lu, ou si Qwen ne renvoie pas un JSON valide.
+        ValueError : si le format du formulaire n'est pas lu, ou si Qwen ne renvoie aucun JSON valide.
     """
     form_path = Path(form_path)
     output_path = Path(output_path)
@@ -185,10 +211,27 @@ def run_form_to_items(form_path: str | Path, output_path: str | Path) -> Path:
     text = clean_form_text(text)
     print(f"-> {len(text)} caractères de texte nettoyé dans '{form_path}'")
 
-    print("-> Qwen : repérage des questions...")
-    blocks = text_to_items(text)
-    if blocks is None:
-        raise ValueError("La réponse de Qwen n'est pas un JSON valide")
+    pieces = split_text(text)
+    print(f"-> {len(pieces)} morceau(x) de {MAX_PIECE_CHARS} caractères au plus")
+
+    # Qwen repère les questions de chaque morceau ; un bloc déjà vu (même nom) est complété
+    blocks = {}
+    number = 1
+    for piece in pieces:
+        print(f"-> Qwen : morceau {number}/{len(pieces)}...")
+        piece_blocks = text_to_items(piece)
+        if piece_blocks is None:
+            print("   ATTENTION : la réponse n'est pas un JSON valide, morceau ignoré")
+        else:
+            for block_name in piece_blocks:
+                if block_name in blocks:
+                    blocks[block_name]["items"].extend(piece_blocks[block_name]["items"])
+                else:
+                    blocks[block_name] = piece_blocks[block_name]
+        number += 1
+
+    if blocks == {}:
+        raise ValueError("Qwen n'a renvoyé aucun JSON valide")
     set_item_ids(blocks)
 
     for block_name in blocks:
