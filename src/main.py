@@ -3,6 +3,8 @@
 Les données sont rangées par type, un dossier par type :
   data/bdd/            bases de données (CSV, Excel)   → extraction src/bdd/
   data/questionnaire/  questionnaires (.json)          → extraction src/questions/
+                       + formulaires (.pdf, .docx) : Qwen en tire d'abord un fichier de questions
+                         (src/questions/form_to_items.py), écrit dans outputs/questionnaires_auto/
   data/texte/          textes cliniques (.pdf, .txt)   → extraction src/text/
                        + hf_datasets.txt : des datasets Hugging Face de textes, un par ligne
                          ("nom_du_dataset colonne_du_texte"), lus en direct sur Internet
@@ -22,12 +24,15 @@ from pathlib import Path
 from src.bdd.extract_variables import load_readme
 from src.bdd.extraction_bdd import run_bdd
 from src.questions.extraction_questions import run_questions
+from src.questions.form_to_items import run_form_to_items
 from src.verification.verification import run_verification
 
 DATA_DIR = Path("data")                            # dossier des données (chemin relatif à la racine)
 DATA_TYPES = ["bdd", "questionnaire", "texte"]     # un sous-dossier de data/ par type de données
 BDD_EXTENSIONS = [".csv", ".xlsx", ".xlsm"]        # fichiers lus comme des bases de données
 QUESTIONNAIRE_EXTENSIONS = [".json"]               # fichiers de questions au format items.json
+FORM_EXTENSIONS = [".pdf", ".docx"]                # formulaires, transformés d'abord en fichier de questions
+FORM_ITEMS_DIR = Path("outputs/questionnaires_auto")  # où sont écrits les fichiers de questions des formulaires
 TEXT_EXTENSIONS = [".pdf", ".txt"]                 # textes cliniques
 HF_LIST_FILE = "hf_datasets.txt"                   # dans data/texte/ : la liste des datasets Hugging Face
 DEFAULT_MAX_DOCUMENTS = 5                          # textes lus par dataset (chaque texte = un appel à Qwen)
@@ -75,10 +80,21 @@ def process_file(file_path: str | Path, data_type: str) -> dict | None:
         label_row = load_readme(file_path) is not None
         concepts_path = run_bdd(file_path, label_row)
     elif data_type == "questionnaire":
-        if Path(file_path).suffix.lower() not in QUESTIONNAIRE_EXTENSIONS:
-            print(f"-> Ignoré (format non lu, seulement un fichier de questions .json) : {file_path}")
+        extension = Path(file_path).suffix.lower()
+        if extension in FORM_EXTENSIONS:
+            # Formulaire PDF ou Word : Qwen en tire d'abord un fichier de questions (format items.json).
+            # Il est écrit dans outputs/, jamais dans data/ ; s'il existe déjà, il est réutilisé.
+            items_path = FORM_ITEMS_DIR / (Path(file_path).stem + "_items.json")
+            if items_path.exists():
+                print(f"-> Fichier de questions déjà produit, réutilisé : {items_path}")
+            else:
+                run_form_to_items(file_path, items_path)
+            concepts_path = run_questions(items_path)
+        elif extension in QUESTIONNAIRE_EXTENSIONS:
+            concepts_path = run_questions(file_path)
+        else:
+            print(f"-> Ignoré (format non lu : .json, .pdf ou .docx) : {file_path}")
             return None
-        concepts_path = run_questions(file_path)
     elif data_type == "texte":
         if Path(file_path).suffix.lower() not in TEXT_EXTENSIONS:
             print(f"-> Ignoré (pas un PDF ni un TXT) : {file_path}")
