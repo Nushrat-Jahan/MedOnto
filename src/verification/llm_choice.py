@@ -3,15 +3,15 @@
 Règle : Qwen propose, l'API vérifie. Qwen ne choisit que parmi de vrais concepts SNOMED CT
 renvoyés par l'API : il ne peut donc pas inventer de concept ni d'identifiant.
 
-Qwen tourne en local via Ollama (le logiciel Ollama doit être lancé), à temperature=0 :
-la même question donne toujours la même réponse.
+Qwen tourne en local via Ollama (le logiciel Ollama doit être lancé), à temperature=0 ; ses
+réponses sont gardées en cache (outputs/cache_qwen/) : la même question donne toujours la même réponse.
 """
 
 import json
 import sys
 from pathlib import Path
 
-import ollama
+from src.utils import ask_qwen_with_cache
 
 MODEL = "qwen2.5:7b"  # le même modèle que pour l'extraction
 
@@ -76,13 +76,7 @@ def ask_qwen_choice(concept: dict, candidates: list[dict]) -> dict:
     prompt = prompt.replace("{candidates}", "\n".join(lines))
 
     # 2. Question à Qwen : réponse en JSON, temperature=0
-    response = ollama.chat(
-        model=MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0},
-        format="json",
-    )
-    raw = response["message"]["content"]
+    raw = ask_qwen_with_cache(MODEL, [{"role": "user", "content": prompt}], {"temperature": 0})
     result["raw_answer"] = raw
 
     # 3. Lecture de la réponse : une réponse illisible compte comme "aucun"
@@ -141,13 +135,7 @@ def ask_qwen_new_term(concept: dict, tried_terms: list[str]) -> dict:
     prompt = prompt.replace("{tried}", "\n".join(lines))
 
     # 2. Question à Qwen : réponse en JSON, temperature=0
-    response = ollama.chat(
-        model=MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0},
-        format="json",
-    )
-    raw = response["message"]["content"]
+    raw = ask_qwen_with_cache(MODEL, [{"role": "user", "content": prompt}], {"temperature": 0})
     result["raw_answer"] = raw
 
     # 3. Lecture de la réponse : une réponse illisible ne donne aucun terme

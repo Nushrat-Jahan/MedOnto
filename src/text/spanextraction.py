@@ -1,11 +1,11 @@
 import logging
 
-import ollama
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from src.postprocess import _to_concepts
 from src.text.preprocess import PLACEHOLDER
+from src.utils import ask_qwen_with_cache
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +46,12 @@ def spanextraction(
         for texts in tqdm(loader, desc=f"Extracting concepts from source {i}"):
             for text in texts:
                 doc_count += 1
-                response = ollama.chat(
-                    model=MODEL,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_template.replace(PLACEHOLDER, text)},
-                    ],
-                    options={"temperature": 0, "num_predict": max_new_tokens},
-                    format="json",
-                )
-                answer = response["message"]["content"].strip()
+                messages = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_template.replace(PLACEHOLDER, text)},
+                ]
+                options = {"temperature": 0, "num_predict": max_new_tokens}
+                answer = ask_qwen_with_cache(MODEL, messages, options).strip()
 
                 if not _to_concepts(answer):
                     n_invalid += 1

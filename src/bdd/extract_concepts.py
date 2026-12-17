@@ -11,15 +11,16 @@ Les variables sont envoyées une par une : un prompt court et une réponse simpl
 pour un modèle de 7 milliards de paramètres.
 
 Test rapide, depuis la racine du projet :
-    python src/bdd/extract_concepts.py "outputs/<nom_base>_<id>/variables.json"
+    python -m src.bdd.extract_concepts "outputs/<nom_base>_<id>/variables.json"
 """
 
 import hashlib
 import json
 import sys
 from pathlib import Path
-import ollama
 import pandas as pd
+
+from src.utils import ask_qwen_with_cache
 
 MODEL = "qwen2.5:7b"  # modèle installé localement dans Ollama (le même qu'en semaine 1)
 
@@ -105,8 +106,8 @@ def ask_qwen(user_prompt: str) -> str:
     """Envoie le prompt système et le message d'une variable à Qwen, et renvoie sa réponse brute.
 
     Qwen tourne en local via Ollama (le logiciel Ollama doit être lancé). Deux réglages :
-    - temperature=0 : Qwen choisit toujours le mot le plus probable, donc le même prompt
-      donne toujours la même réponse (résultats reproductibles) ;
+    - temperature=0 : Qwen choisit toujours le mot le plus probable ; la réponse est en plus
+      gardée en cache (outputs/cache_qwen/), donc le même prompt donne toujours la même réponse ;
     - format="json" : Ollama oblige Qwen à répondre en JSON valide.
 
     Paramètre :
@@ -115,16 +116,11 @@ def ask_qwen(user_prompt: str) -> str:
     Renvoie :
         le texte de la réponse de Qwen, tel quel.
     """
-    response = ollama.chat(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
-        options={"temperature": 0},
-        format="json",
-    )
-    return response["message"]["content"]
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    return ask_qwen_with_cache(MODEL, messages, {"temperature": 0})
 
 
 def parse_concept(raw: str) -> dict | None:
@@ -243,7 +239,7 @@ def save_concepts(concepts: list[dict], dataset_dir: str | Path, source: str) ->
 if __name__ == "__main__":
     # Test manuel : lit un variables.json produit par l'étape 1, puis interroge Qwen
     if len(sys.argv) != 2:
-        sys.exit("Usage : python src/bdd/extract_concepts.py <chemin_de_variables.json>")
+        sys.exit("Usage : python -m src.bdd.extract_concepts <chemin_de_variables.json>")
     variables_path = Path(sys.argv[1])
     data = json.loads(variables_path.read_text(encoding="utf-8"))
 
