@@ -21,7 +21,6 @@ import ollama
 
 from src.utils import load_docx_file, load_pdf_file, load_txt_file, write_json_file
 
-MIN_REPEATS = 3  # une ligne présente au moins 3 fois est un en-tête ou un choix de réponse répété
 MAX_PIECE_CHARS = 3000  # taille maximum d'un morceau de texte envoyé à Qwen (environ 1000 tokens)
 
 MODEL = "qwen2.5:7b"  # le même modèle que les autres parties
@@ -42,11 +41,10 @@ def clean_form_text(text: str) -> str:
     1. les cases à cocher sont retirées (☐, •, et les symboles des polices Wingdings des PDF) ;
     2. les champs vides à remplir (|__|__|) deviennent ___ et les pointillés (.....) sont retirés ;
     3. les espaces en trop sont réduits à un seul ;
-    4. les lignes sans aucune lettre sont retirées (chiffres d'une échelle de 0 à 10, numéros de page) ;
-    5. une ligne présente au moins MIN_REPEATS fois n'est gardée qu'à sa première apparition
-       (en-têtes de page, choix de réponse répétés sous chaque question).
+    4. les lignes sans aucune lettre sont retirées (chiffres d'une échelle de 0 à 10, numéros de page).
+    Les lignes répétées sont toutes gardées : l'échelle de réponse écrite sous chaque question,
+    ou en haut de chaque page, est une information utile à Qwen.
     """
-    # Règles 1 à 4 : ligne par ligne
     lines = []
     for line in text.splitlines():
         line = re.sub(r"[\ue000-\uf8ff☐•]", " ", line)  # 1. cases à cocher
@@ -56,24 +54,7 @@ def clean_form_text(text: str) -> str:
         if re.search(r"[^\W\d_]", line) is None:         # 4. aucune lettre (accents compris)
             continue
         lines.append(line)
-
-    # Règle 5 : on compte chaque ligne, puis on ne garde qu'une fois celles qui sont trop répétées
-    counts = {}
-    for line in lines:
-        if line in counts:
-            counts[line] += 1
-        else:
-            counts[line] = 1
-
-    kept_lines = []
-    already_kept = set()
-    for line in lines:
-        if counts[line] >= MIN_REPEATS:
-            if line in already_kept:
-                continue
-            already_kept.add(line)
-        kept_lines.append(line)
-    return "\n".join(kept_lines)
+    return "\n".join(lines)
 
 
 def split_text(text: str, max_chars: int = MAX_PIECE_CHARS) -> list[str]:
