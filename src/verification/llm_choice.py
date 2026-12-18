@@ -31,7 +31,7 @@ for placeholder in ["{concept}", "{evidence}", "{tried}"]:
         sys.exit(f"{NEW_TERM_PROMPT_PATH} doit contenir le repère {placeholder}")
 
 
-def ask_qwen_choice(concept: dict, candidates: list[dict]) -> dict:
+def ask_qwen_choice(concept: dict, candidates: list[dict], terminology: str = "SNOMED CT") -> dict:
     """Demande à Qwen de choisir, parmi les candidats de l'API, le concept SNOMED CT le plus proche.
 
     Qwen répond par le numéro du candidat choisi (0 s'il n'y en a aucun de correct), le type de
@@ -42,6 +42,8 @@ def ask_qwen_choice(concept: dict, candidates: list[dict]) -> dict:
     Paramètres :
         concept    : un concept du JSON commun (on utilise "concept_proposed" et "evidence").
         candidates : les candidats renvoyés par search_broad.
+        terminology : le nom de la terminologie où ont été trouvés les candidats ; il remplace
+                      « SNOMED CT » dans le prompt (par défaut SNOMED CT, le prompt est inchangé).
 
     Renvoie :
         {"snomed_id": "69480007", "label": "Gamma glutamyl transferase measurement",
@@ -71,7 +73,8 @@ def ask_qwen_choice(concept: dict, candidates: list[dict]) -> dict:
         lines.append(line)
         number = number + 1
 
-    prompt = CHOICE_PROMPT.replace("{concept}", concept["concept_proposed"])
+    prompt = CHOICE_PROMPT.replace("SNOMED CT", terminology)
+    prompt = prompt.replace("{concept}", concept["concept_proposed"])
     prompt = prompt.replace("{evidence}", str(concept.get("evidence", "")))
     prompt = prompt.replace("{candidates}", "\n".join(lines))
 

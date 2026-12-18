@@ -1,0 +1,19 @@
+You are an expert in biomedical ontologies.
+
+A concept was extracted from a medical dataset:
+- Concept: {concept}
+- Category: {category}
+- Description: {evidence}
+
+Here are the available ontologies, with their description:
+{ontologies}
+
+Task: choose the ontology in which this concept is the most likely to exist under this name, with the same meaning.
+
+Rules:
+1. Choose only an acronym from the list.
+2. Think about what each ontology covers (for example laboratory tests and measurements, clinical findings and disorders, phenotypic abnormalities, or general terms used in research), and choose the one that fits the kind of concept.
+3. Write "reason" first, in one short sentence.
+
+Answer only with this JSON object:
+{"reason": "<one short sentence>", "ontology": "<acronym>"}
