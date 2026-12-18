@@ -17,10 +17,8 @@ import hashlib
 import json
 from pathlib import Path
 
-import ollama
-
 from src.postprocess import postprocess
-from src.utils import load_json_file, load_txt_file, write_json_file
+from src.utils import ask_qwen_with_cache, load_json_file, load_txt_file, write_json_file
 
 MODEL = "qwen2.5:7b"  # le même modèle que les autres parties
 OPTIONS = {
@@ -65,18 +63,13 @@ def build_user_prompt(item: dict) -> str:
 
 def ask_qwen(system_prompt: str, item: dict, user_prompt: str):
     """Un appel à Qwen pour une question. Renvoie le JSON du modèle (dict) ou None."""
-    response = ollama.chat(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        options=OPTIONS,
-        format="json",  # force une sortie JSON valide
-        keep_alive=KEEP_ALIVE,
-    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    raw = ask_qwen_with_cache(MODEL, messages, OPTIONS, KEEP_ALIVE)  # réponse JSON, gardée en cache
     try:
-        data = json.loads(response["message"]["content"])
+        data = json.loads(raw)
     except json.JSONDecodeError:
         return None
     if not isinstance(data, dict):

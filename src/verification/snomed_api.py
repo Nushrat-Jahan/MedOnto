@@ -10,6 +10,8 @@ La clé de l'API est lue dans le fichier .env à la racine du projet (BIOPORTAL_
 
 import json
 import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -21,6 +23,12 @@ load_dotenv()  # lit le fichier .env (clé de l'API)
 API_URL = "https://data.bioontology.org/search"  # adresse de la recherche
 ONTOLOGY = "SNOMEDCT"                            # on ne cherche que dans SNOMED CT
 TIMEOUT = 30                                     # secondes d'attente maximum
+MAX_TRIES = 3    # nombre d'essais pour une requête avant d'abandonner
+RETRY_WAIT = 2   # secondes d'attente avant le 2e essai (puis doublées : 2 s, puis 4 s)
+
+# Réponses déjà reçues pendant ce lancement (adresse -> réponse) : une même requête
+# (ex. le même concept proposé pour deux variables) n'est envoyée qu'une fois à l'API
+RESPONSE_CACHE = {}
 
 # Adresse des concepts de SNOMED CT dans l'API (pour demander les enfants d'un concept)
 CLASSES_URL = "https://data.bioontology.org/ontologies/" + ONTOLOGY + "/classes/"
@@ -44,6 +52,44 @@ def get_api_key() -> str:
             "BIOPORTAL_API_KEY=votre_cle_ici"
         )
     return key
+
+
+def get_json(url: str, api_key: str) -> dict:
+    """Envoie une requête à l'API BioPortal et renvoie sa réponse (JSON).
+
+    Cache : une adresse déjà demandée pendant ce lancement n'est pas redemandée à l'API.
+    Nouvel essai : si l'API ne répond pas (coupure du réseau, délai dépassé, erreur du serveur,
+    trop de requêtes), on attend puis on réessaie, MAX_TRIES fois au plus. Une autre erreur
+    (ex. 401 : clé refusée) arrête tout de suite, car réessayer ne servirait à rien.
+
+    Paramètres :
+        url     : l'adresse complète de la requête.
+        api_key : la clé de l'API BioPortal (renvoyée par get_api_key).
+    """
+    if url in RESPONSE_CACHE:
+        return RESPONSE_CACHE[url]
+
+    # La clé passe dans l'en-tête (elle n'apparaît pas dans l'adresse)
+    request = urllib.request.Request(url, headers={"Authorization": "apikey token=" + api_key})
+    wait = RETRY_WAIT
+    for attempt in range(1, MAX_TRIES + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                data = json.load(response)
+            RESPONSE_CACHE[url] = data
+            return data
+        except urllib.error.HTTPError as error:
+            # 429 (trop de requêtes) et 5xx (erreur du serveur) peuvent passer au prochain essai
+            if error.code != 429 and error.code < 500:
+                raise
+            if attempt == MAX_TRIES:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == MAX_TRIES:
+                raise
+        print(f"   API BioPortal sans réponse (essai {attempt}/{MAX_TRIES}), nouvel essai dans {wait} s...")
+        time.sleep(wait)
+        wait = wait * 2
 
 
 def search_exact(term: str, api_key: str) -> dict | None:
@@ -73,11 +119,7 @@ def search_exact(term: str, api_key: str) -> dict | None:
         "include": "prefLabel",
     }
     url = API_URL + "?" + urllib.parse.urlencode(params)
-
-    # Envoi de la requête : la clé passe dans l'en-tête (elle n'apparaît pas dans l'adresse)
-    request = urllib.request.Request(url, headers={"Authorization": "apikey token=" + api_key})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        data = json.load(response)
+    data = get_json(url, api_key)
 
     # Premier résultat qui est un vrai concept SNOMED CT : son adresse finit par son identifiant,
     # ex. "http://purl.bioontology.org/ontology/SNOMEDCT/767002" -> "767002"
@@ -116,11 +158,7 @@ def search_broad(term: str, api_key: str, max_results: int = 10) -> list[dict]:
         "pagesize": max_results,
     }
     url = API_URL + "?" + urllib.parse.urlencode(params)
-
-    # Envoi de la requête : la clé passe dans l'en-tête (elle n'apparaît pas dans l'adresse)
-    request = urllib.request.Request(url, headers={"Authorization": "apikey token=" + api_key})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        data = json.load(response)
+    data = get_json(url, api_key)
 
     # On garde tous les vrais concepts SNOMED CT renvoyés, dans l'ordre de BioPortal
     candidates = []
@@ -165,11 +203,7 @@ def get_direct_children(snomed_id: str, api_key: str, max_results: int = 50) -> 
     }
     url = CLASSES_URL + urllib.parse.quote(concept_iri, safe="") + "/children"
     url = url + "?" + urllib.parse.urlencode(params)
-
-    # Envoi de la requête : la clé passe dans l'en-tête (elle n'apparaît pas dans l'adresse)
-    request = urllib.request.Request(url, headers={"Authorization": "apikey token=" + api_key})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        data = json.load(response)
+    data = get_json(url, api_key)
 
     # On garde les enfants qui sont de vrais concepts SNOMED CT
     children = []
