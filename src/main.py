@@ -149,7 +149,7 @@ def process_hf_dataset(dataset_name: str, column_name: str, max_documents: int) 
 
 def main() -> None:
     """Commande : traite un fichier (s'il est donné) ou tous les fichiers de data/, puis fait un bilan."""
-    parser = argparse.ArgumentParser(description="Pipeline complète : données → concepts SNOMED CT")
+    parser = argparse.ArgumentParser(description="Pipeline complète : données -> concepts SNOMED CT")
     parser.add_argument("file", nargs="?", help="un seul fichier à traiter (sinon : tout data/)")
     parser.add_argument("--type", choices=DATA_TYPES,
                         help="type du fichier, s'il n'est pas rangé dans data/<type>/")
